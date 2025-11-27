@@ -340,11 +340,34 @@ app.post('/journals', async (req,res) => {
   }
 });
 
-// List journal entries (basic)
+// List journal entries with pagination and optional filters
 app.get('/journals', async (req, res) => {
   try {
-    const rows = await db.all('SELECT * FROM journal_entries ORDER BY date DESC, id DESC');
-    res.json(rows);
+    let { page = 1, pageSize = 20, startDate, endDate, accountCode } = req.query;
+    page = parseInt(page) || 1;
+    pageSize = Math.min(parseInt(pageSize) || 20, 200);
+
+    const where = [];
+    const params = [];
+    if (startDate) {
+      where.push('date(date) >= date(?)');
+      params.push(startDate);
+    }
+    if (endDate) {
+      where.push('date(date) <= date(?)');
+      params.push(endDate);
+    }
+    if (accountCode) {
+      where.push(`id IN (SELECT entry_id FROM journal_lines jl JOIN accounts a ON a.id=jl.account_id WHERE a.code = ?)`);
+      params.push(accountCode);
+    }
+
+    const whereSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
+    const totalRow = await db.get(`SELECT COUNT(*) as c FROM journal_entries ${whereSql}`, params);
+    const total = totalRow ? totalRow.c : 0;
+
+    const rows = await db.all(`SELECT * FROM journal_entries ${whereSql} ORDER BY date DESC, id DESC LIMIT ? OFFSET ?`, [...params, pageSize, (page - 1) * pageSize]);
+    res.json({ page, pageSize, total, data: rows });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
